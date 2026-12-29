@@ -1,0 +1,10 @@
+
+# TLS certificates and private keys
+tls/
+
+# Kubernetes local configuration
+.kube/
+
+# Temporary application files
+response
+*.log
