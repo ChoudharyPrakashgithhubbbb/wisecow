@@ -17,7 +17,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Docker Hub Login
-        shell: pwsh
+        shell: powershell
         run: |
           $env:DOCKERHUB_TOKEN | docker login `
             --username $env:DOCKERHUB_USERNAME `
