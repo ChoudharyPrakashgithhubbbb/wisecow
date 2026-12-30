@@ -1,5 +1,5 @@
 
-name: Wisecow CI Pipeline
+name: Wisecow CI-CD Pipeline
 
 on:
   push:
@@ -8,8 +8,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-and-push:
-    name: Build and Push Docker Image
+  build-and-deploy:
+    name: Build, Push and Deploy
     runs-on: self-hosted
 
     steps:
@@ -24,17 +24,52 @@ jobs:
 
       - name: Build Docker Image
         shell: powershell
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
-          $IMAGE = "choudhariii00prakash/wisecow"
-          docker build -t "${IMAGE}:${{ github.sha }}" .
-          docker tag "${IMAGE}:${{ github.sha }}" "${IMAGE}:latest"
+          $IMAGE = "$env:DOCKERHUB_USERNAME/wisecow"
+          docker build -t "${IMAGE}:$env:GITHUB_SHA" .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          docker tag "${IMAGE}:$env:GITHUB_SHA" "${IMAGE}:latest"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Push Docker Image
         shell: powershell
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
-          $IMAGE = "choudhariii00prakash/wisecow"
-          docker push "${IMAGE}:${{ github.sha }}"
+          $IMAGE = "$env:DOCKERHUB_USERNAME/wisecow"
+          docker push "${IMAGE}:$env:GITHUB_SHA"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
           docker push "${IMAGE}:latest"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify Kubernetes Connection
+        shell: powershell
+        run: |
+          kubectl config current-context
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          kubectl get nodes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Deploy to Kubernetes
+        shell: powershell
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          kubectl apply -f kubernetes/
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $IMAGE = "$env:DOCKERHUB_USERNAME/wisecow:$env:GITHUB_SHA"
+
+          kubectl set image deployment/wisecow wisecow=$IMAGE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          kubectl rollout status deployment/wisecow --timeout=180s
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Logout from Docker Hub
         if: always()
