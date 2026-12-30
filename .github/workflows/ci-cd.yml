@@ -1,4 +1,3 @@
-
 name: Wisecow CI-CD Pipeline
 
 on:
@@ -7,14 +6,34 @@ on:
       - main
   workflow_dispatch:
 
+# Prevent two deployments from running simultaneously.
+concurrency:
+  group: wisecow-production
+  cancel-in-progress: false
+
 jobs:
   build-and-deploy:
     name: Build, Push and Deploy
     runs-on: self-hosted
 
+    env:
+      IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/wisecow
+      IMAGE_TAG: ${{ github.sha }}
+
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
+      - name: Validate Environment
+        shell: powershell
+        run: |
+          if (-not $env:IMAGE_NAME) {
+            throw "Docker image name is missing"
+          }
+          if (-not $env:IMAGE_TAG) {
+            throw "Image tag is missing"
+          }
+          Write-Host "Building image: $env:IMAGE_NAME`:$env:IMAGE_TAG"
 
       - name: Login to Docker Hub
         uses: docker/login-action@v3
@@ -24,26 +43,20 @@ jobs:
 
       - name: Build Docker Image
         shell: powershell
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
-          $IMAGE = "$env:DOCKERHUB_USERNAME/wisecow"
-          docker build -t "${IMAGE}:$env:GITHUB_SHA" .
+          docker build -t "${env:IMAGE_NAME}:$env:IMAGE_TAG" .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          docker tag "${IMAGE}:$env:GITHUB_SHA" "${IMAGE}:latest"
+          docker tag "${env:IMAGE_NAME}:$env:IMAGE_TAG" "${env:IMAGE_NAME}:latest"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Push Docker Image
         shell: powershell
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
-          $IMAGE = "$env:DOCKERHUB_USERNAME/wisecow"
-          docker push "${IMAGE}:$env:GITHUB_SHA"
+          docker push "${env:IMAGE_NAME}:$env:IMAGE_TAG"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          docker push "${IMAGE}:latest"
+          docker push "${env:IMAGE_NAME}:latest"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify Kubernetes Connection
@@ -55,21 +68,28 @@ jobs:
           kubectl get nodes
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Deploy to Kubernetes
+      - name: Apply Kubernetes Service and Ingress
         shell: powershell
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
-          kubectl apply -f kubernetes/
+          kubectl apply -f kubernetes/service.yaml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          $IMAGE = "$env:DOCKERHUB_USERNAME/wisecow:$env:GITHUB_SHA"
+          kubectl apply -f kubernetes/ingress.yaml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Deploy New Image
+        shell: powershell
+        run: |
+          $IMAGE = "${env:IMAGE_NAME}:$env:IMAGE_TAG"
 
           kubectl set image deployment/wisecow wisecow=$IMAGE
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           kubectl rollout status deployment/wisecow --timeout=180s
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          kubectl get deployment wisecow
+          kubectl get pods
 
       - name: Logout from Docker Hub
         if: always()
